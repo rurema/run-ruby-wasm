@@ -21,6 +21,7 @@
 # 何も足さなくなる。C 拡張・stdlib 純正コード以外は使わない (実行時外部 gem 無し)。
 require_relative "config"
 require "net/http"
+require "openssl"
 require "uri"
 require "json"
 require "digest"
@@ -37,6 +38,30 @@ module RunRubyWasm
   # ネイティブ拡張。racc は `extconf.rb` 経由で cparse.so をビルドすることがある
   # ため、確実に取り除く)。
   NATIVE_EXT_PATTERN = /\.(so|bundle|dll)\z/.freeze
+
+  # http_get を最大で何回試すか (初回を含む)。待ち時間は 2・4・8 秒。
+  HTTP_ATTEMPTS = 4
+
+  # やり直せば通る見込みのある HTTP ステータス。5xx のほか、CDN が一時的に
+  # 返すことのある 403・408・429 を含める (404 などは含めない)。
+  RETRYABLE_HTTP_STATUS = /\A(?:403|408|429|5\d\d)\z/.freeze
+
+  # やり直せば通る見込みのある通信エラー。
+  RETRYABLE_NETWORK_ERRORS = [
+    Net::OpenTimeout, Net::ReadTimeout, SocketError, EOFError,
+    Errno::ECONNRESET, Errno::ECONNREFUSED, Errno::ETIMEDOUT, Errno::EPIPE,
+    OpenSSL::SSL::SSLError
+  ].freeze
+
+  # 成功でもリダイレクトでもない HTTP 応答。
+  class HttpStatusError < StandardError
+    attr_reader :code
+
+    def initialize(url, code, message)
+      @code = code.to_s
+      super("GET #{url} failed: #{code} #{message}")
+    end
+  end
 
   module_function
 
@@ -184,7 +209,38 @@ module RunRubyWasm
     dest
   end
 
-  def http_get(url, redirects_left = 5)
+  # 一時的な失敗 (retryable_http_error? が真のもの) なら、待ってからやり直す。
+  def http_get(url)
+    with_http_retries(url) { http_get_once(url) }
+  end
+
+  # error が、やり直せば通る見込みのある失敗かどうか。
+  def retryable_http_error?(error)
+    case error
+    when HttpStatusError then RETRYABLE_HTTP_STATUS.match?(error.code)
+    when *RETRYABLE_NETWORK_ERRORS then true
+    else false
+    end
+  end
+
+  # ブロックを実行し、やり直せる失敗なら 2・4・8 秒…と待ち時間を倍にしながら
+  # 合計 attempts 回まで試す。最後の失敗と、やり直せない失敗はそのまま上げる。
+  def with_http_retries(url, attempts: HTTP_ATTEMPTS, sleeper: method(:sleep), logger: method(:log))
+    attempt = 1
+    begin
+      yield
+    rescue StandardError => e
+      raise if attempt >= attempts || !retryable_http_error?(e)
+
+      wait = 2**attempt
+      logger.call("GET #{url} failed (#{e.class}: #{e.message}); retrying in #{wait}s (#{attempt}/#{attempts - 1})")
+      sleeper.call(wait)
+      attempt += 1
+      retry
+    end
+  end
+
+  def http_get_once(url, redirects_left = 5)
     uri = URI.parse(url)
     Net::HTTP.start(uri.host, uri.port, use_ssl: uri.scheme == "https", open_timeout: 30, read_timeout: 120) do |http|
       response = http.get(uri.request_uri, { "User-Agent" => "rurema-run-ruby-wasm" })
@@ -194,9 +250,9 @@ module RunRubyWasm
       when Net::HTTPRedirection
         raise "too many redirects for #{url}" if redirects_left <= 0
 
-        http_get(response["location"], redirects_left - 1)
+        http_get_once(response["location"], redirects_left - 1)
       else
-        raise "GET #{url} failed: #{response.code} #{response.message}"
+        raise HttpStatusError.new(url, response.code, response.message)
       end
     end
   end

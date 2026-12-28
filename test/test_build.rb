@@ -319,3 +319,99 @@ class TestDetectPathCollisions < Test::Unit::TestCase
     assert_equal(["gem-a", "gem-b"], collisions.fetch("shared.rb").sort)
   end
 end
+
+class TestRetryableHttpError < Test::Unit::TestCase
+  def status_error(code)
+    RunRubyWasm::HttpStatusError.new("https://example.invalid/x", code, "msg")
+  end
+
+  def test_server_errors_are_retryable
+    # raw.githubusercontent.com の「503 Backend.max_conn reached」が実例
+    assert_true(RunRubyWasm.retryable_http_error?(status_error("503")))
+    assert_true(RunRubyWasm.retryable_http_error?(status_error("500")))
+    assert_true(RunRubyWasm.retryable_http_error?(status_error("502")))
+  end
+
+  def test_forbidden_and_throttling_are_retryable
+    # jsdelivr が大きな wasm に一時的な 403 を返した実例がある
+    assert_true(RunRubyWasm.retryable_http_error?(status_error("403")))
+    assert_true(RunRubyWasm.retryable_http_error?(status_error("408")))
+    assert_true(RunRubyWasm.retryable_http_error?(status_error("429")))
+  end
+
+  def test_not_found_is_not_retryable
+    assert_false(RunRubyWasm.retryable_http_error?(status_error("404")))
+    assert_false(RunRubyWasm.retryable_http_error?(status_error("400")))
+  end
+
+  def test_network_errors_are_retryable
+    assert_true(RunRubyWasm.retryable_http_error?(Net::OpenTimeout.new))
+    assert_true(RunRubyWasm.retryable_http_error?(Net::ReadTimeout.new))
+    assert_true(RunRubyWasm.retryable_http_error?(Errno::ECONNRESET.new))
+    assert_true(RunRubyWasm.retryable_http_error?(SocketError.new))
+    assert_true(RunRubyWasm.retryable_http_error?(EOFError.new))
+  end
+
+  def test_other_errors_are_not_retryable
+    assert_false(RunRubyWasm.retryable_http_error?(RuntimeError.new("too many redirects")))
+    assert_false(RunRubyWasm.retryable_http_error?(ArgumentError.new))
+  end
+
+  def test_message_keeps_the_existing_format
+    assert_equal("GET https://example.invalid/x failed: 503 msg", status_error("503").message)
+  end
+end
+
+class TestWithHttpRetries < Test::Unit::TestCase
+  def error(code)
+    RunRubyWasm::HttpStatusError.new("https://example.invalid/x", code, "msg")
+  end
+
+  def run_with(failures, attempts: 4)
+    waits = []
+    calls = 0
+    result = RunRubyWasm.with_http_retries("https://example.invalid/x", attempts: attempts, sleeper: ->(s) { waits << s }, logger: ->(_) {}) do
+      calls += 1
+      e = failures[calls - 1]
+      raise e if e
+
+      "body"
+    end
+    [result, calls, waits]
+  ensure
+    @calls = calls
+    @waits = waits
+  end
+
+  def test_returns_the_block_value_without_waiting_on_success
+    assert_equal(["body", 1, []], run_with([]))
+  end
+
+  def test_retries_after_a_retryable_error_with_growing_waits
+    assert_equal(["body", 3, [2, 4]], run_with([error("503"), error("503")]))
+  end
+
+  def test_gives_up_after_the_given_number_of_attempts
+    assert_raise(RunRubyWasm::HttpStatusError) { run_with([error("503")] * 4) }
+    assert_equal(4, @calls)
+    assert_equal([2, 4, 8], @waits)
+  end
+
+  def test_does_not_retry_a_non_retryable_error
+    assert_raise(RunRubyWasm::HttpStatusError) { run_with([error("404")]) }
+    assert_equal(1, @calls)
+    assert_equal([], @waits)
+  end
+
+  def test_logs_each_retry
+    logs = []
+    calls = 0
+    RunRubyWasm.with_http_retries("https://example.invalid/x", sleeper: ->(_) {}, logger: ->(m) { logs << m }) do
+      calls += 1
+      raise error("503") if calls == 1
+    end
+    assert_equal(1, logs.size)
+    assert_match(/503/, logs[0])
+    assert_match(%r{https://example\.invalid/x}, logs[0])
+  end
+end
