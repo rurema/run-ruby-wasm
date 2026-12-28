@@ -387,7 +387,7 @@ module RunRubyWasm
     manifest = {
       "ruby_version" => series,
       "npm_package" => "@ruby/#{series}-wasm-wasi",
-      "npm_version" => Config::NPM_VERSION,
+      "npm_version" => Config.base_npm_version(series),
       "base_url" => base_url,
       "base_sha256" => base_sha256,
       "base_bytes" => base_bytes,
@@ -400,7 +400,10 @@ module RunRubyWasm
       # 補助情報 (固定スキーマの 10 項目には無いが、デバッグ・透明性のために
       # 追加): スタブ候補だったが、ベース wasm 側に既に実体 (壊れているが)
       # があってスタブが絶対に読まれないため何もしなかったもの。
-      "stub_shadowed" => stub_shadowed
+      "stub_shadowed" => stub_shadowed,
+      # 補助情報: verify に使った VM ローダー (@ruby/wasm-wasi) のバージョン。
+      # ベース wasm のバージョン (npm_version) とはシリーズによって異なる。
+      "loader_version" => Config::NPM_VERSION
     }
     manifest_path = File.join(DIST_DIR, "ruby-#{series}.manifest.json")
     File.write(manifest_path, JSON.pretty_generate(manifest))

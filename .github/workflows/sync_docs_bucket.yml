@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "同期するリリースタグ(例: 2.9.3-2.9.4-1)"
+        description: "同期するリリースタグ(例: 2.11.1-1)"
         required: true
 
 permissions:
