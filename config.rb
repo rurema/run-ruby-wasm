@@ -4,10 +4,20 @@
 # build.rb・test/test_build.rb の両方から require される、副作用のない定数集。
 module RunRubyWasm
   module Config
-    # @ruby/*-wasm-wasi npm パッケージの dist-tag。
+    # @ruby/wasm-wasi (VM ローダー) と @ruby/*-wasm-wasi (ベース wasm) の
+    # npm パッケージのバージョン。
     # docs.ruby-lang.org 側 (bitclust theme/default/js/run-worker.js) が読み込む
-    # ローダーのバージョンと揃えること。
-    NPM_VERSION = "2.9.3-2.9.4"
+    # ローダーのバージョン、および package.json の @ruby/wasm-wasi と揃えること。
+    NPM_VERSION = "2.11.1"
+
+    # NPM_VERSION のベース wasm が npm に無いシリーズ → 代わりに使うバージョン。
+    # 上流 (ruby/ruby.wasm) は EOL になったシリーズの配布をやめるので、
+    # そのシリーズは最後に配布されたバージョンに固定する
+    # (@ruby/3.2-wasm-wasi は 2.10.1 が最後)。NPM_VERSION のローダーで
+    # 動くことは build.rb の verify (js/verify.mjs) が毎回確かめる。
+    BASE_NPM_VERSIONS = {
+      "3.2" => "2.10.1"
+    }.freeze
 
     # 対応する Ruby シリーズ (X.Y) → ruby/ruby リポジトリのブランチ名。
     # gems/bundled_gems の取得元になる。
@@ -15,12 +25,18 @@ module RunRubyWasm
       "3.2" => "ruby_3_2",
       "3.3" => "ruby_3_3",
       "3.4" => "ruby_3_4",
-      "4.0" => "ruby_4_0"
+      "4.0" => "ruby_4_0",
+      "4.1" => "ruby_4_1"
     }.freeze
+
+    # 対象シリーズのベース wasm (@ruby/<series>-wasm-wasi) のバージョン。
+    def self.base_npm_version(series)
+      BASE_NPM_VERSIONS.fetch(series, NPM_VERSION)
+    end
 
     # ベースになる ruby+stdlib.wasm (上流 ruby/ruby.wasm の npm 配布物) の URL。
     def self.base_wasm_url(series)
-      "https://cdn.jsdelivr.net/npm/@ruby/#{series}-wasm-wasi@#{NPM_VERSION}/dist/ruby+stdlib.wasm"
+      "https://cdn.jsdelivr.net/npm/@ruby/#{series}-wasm-wasi@#{base_npm_version(series)}/dist/ruby+stdlib.wasm"
     end
 
     # 対象シリーズの gems/bundled_gems の取得元 URL。
@@ -42,6 +58,8 @@ module RunRubyWasm
       "reline" => "io/console 依存のため",
       "irb" => "io/console 依存のため",
       "win32ole" => "Windows 専用のため",
+      "win32-registry" => "Windows 専用のため",
+      "prism" => "C 拡張のため",
       "typeprof" => "rbs 依存のため",
       "repl_type_completor" => "rbs/prism 依存のため",
       "drb" => "socket 依存のため",
@@ -96,6 +114,8 @@ module RunRubyWasm
       "syslog" => "C 拡張のため",
       "fiddle" => "C 拡張のため",
       "win32ole" => "Windows 専用のため",
+      "win32/registry" => "Windows 専用のため",
+      "prism" => "ruby.wasm に組み込まれていないため",
       "rbs" => "ruby.wasm に組み込まれていないため",
       "typeprof" => "ruby.wasm に組み込まれていないため"
     }.freeze

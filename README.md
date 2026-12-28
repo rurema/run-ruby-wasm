@@ -94,7 +94,7 @@ feature には絶対にスタブを置きません**。たとえば 3.2/3.3 系�
 
 - `release_tag` を空のまま実行 → 全シリーズをビルドして artifact
   (`dist/*.wasm` + `dist/*.manifest.json`) を保存するだけ
-- `release_tag` にタグ名 (例: `2026.08.15`) を指定 → 上記に加えて
+- `release_tag` にタグ名 (例: `2.11.1-1`) を指定 → 上記に加えて
   そのタグ名で GitHub Release を作成し、wasm と manifest を添付する
 
 `pull_request` と `main` への `push` でも自動的にビルド (verify 込み) が
@@ -106,7 +106,7 @@ feature には絶対にスタブを置きません**。たとえば 3.2/3.3 系�
 $ bundle install
 $ npm install
 $ ruby test/test_build.rb   # 純粋関数のユニットテスト (ネットワーク不要)
-$ ruby build.rb 4.0         # 1 シリーズだけビルド (全シリーズなら引数無し)
+$ ruby build.rb 4.1         # 1 シリーズだけビルド (全シリーズなら引数無し)
 ```
 
 `rbwasm` コマンド (gem `ruby_wasm` に同梱) と `node` (22 系) が必要です。
@@ -120,17 +120,29 @@ $ ruby build.rb 4.0         # 1 シリーズだけビルド (全シリーズな�
 
 サイズの目安: ベースの `ruby+stdlib.wasm` が概ね 25〜33MiB、追い焼きによる
 増分はベース wasm に何が既に入っているか (= 何を足す必要があるか) で
-大きく変わります。実測 (2026-08 時点、npm dist-tag `2.9.3-2.9.4`) では、
-Ruby 4.0 は 17 gem を追加して +3.5MiB 程度、Ruby 3.2 はベースに候補 gem が
-ほぼ全て既に入っていたため gem 追加は 0 件・スタブのみで +25KiB 程度でした。
+大きく変わります。実測 (2026-12 時点、npm のバージョン `2.11.1`) では、
+Ruby 4.1 は 18 gem を追加して +3.6MiB 程度、Ruby 3.2 はベースに候補 gem が
+全て既に入っていたため gem 追加は 0 件・スタブのみで +25KiB 程度でした。
 
 ## 設定の更新
 
 上流の npm パッケージが新しいバージョンを出したときは、`config.rb` の
-`NPM_VERSION` を新しい dist-tag に上げてから `workflow_dispatch` で
-再ビルドしてください (bitclust 側のローダー pin も同じバージョンに
-揃える必要がある点に注意)。それ以外の設定 (対応 Ruby シリーズ・除外 gem・
-スタブ対象) も同じ `config.rb` にまとまっています。
+`NPM_VERSION` と `package.json` の `@ruby/wasm-wasi` を新しいバージョンに
+上げてから `workflow_dispatch` で再ビルドしてください (bitclust 側の
+ローダー pin も同じバージョンに揃える必要がある点に注意)。それ以外の設定
+(対応 Ruby シリーズ・除外 gem・スタブ対象) も同じ `config.rb` に
+まとまっています。
+
+上流は EOL になったシリーズの npm パッケージの配布をやめます
+(`@ruby/3.2-wasm-wasi` は `2.10.1` が最後)。`NPM_VERSION` のベース wasm が
+無いシリーズは、`config.rb` の `BASE_NPM_VERSIONS` で最後に配布された
+バージョンに固定します。ローダーとの組み合わせで動くことは、ビルドのたびに
+verify が確かめます。
+
+新しい Ruby シリーズを足すときは `VERSIONS` に追加します。default gem から
+bundled gem に変わった C 拡張や Windows 専用の gem は、ベースの wasm に
+入らなくなるので `EXCLUDED_GEMS` と `STUB_FEATURES` に足してください
+(Ruby 4.1 の `prism`・`win32-registry` が該当します)。
 
 ## 制限
 
@@ -141,7 +153,9 @@ Ruby 4.0 は 17 gem を追加して +3.5MiB 程度、Ruby 3.2 はベースに候
 - OS のネットワーク機能 (`socket` およびそれに依存するもの) や、端末
   (コンソール) 機能 (`io/console`・`reline`・`irb` など) に依存するものも
   同様に提供できません。
-- Windows 専用の `win32ole` も対象外です。
+- Windows 専用の `win32ole`・`win32-registry` も対象外です。
+- Ruby 4.1 以降の `prism` は bundled gem になり、上流のベース wasm に
+  入らなくなったため使えません (4.0 以前はベースに組み込まれていて動きます)。
 
 ## ライセンス
 

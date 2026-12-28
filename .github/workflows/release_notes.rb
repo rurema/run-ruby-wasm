@@ -18,11 +18,11 @@ if manifest_paths.empty?
 end
 
 manifests = manifest_paths.map { |path| JSON.parse(File.read(path)) }
-npm_version = manifests.first["npm_version"]
+loader_version = manifests.first["loader_version"]
 
 puts "## ruby.wasm (bundled gems 追い焼き版)"
 puts
-puts "ベース npm パッケージ: `@ruby/<series>-wasm-wasi@#{npm_version}`"
+puts "VM ローダー: `@ruby/wasm-wasi@#{loader_version}`"
 puts
 
 manifests.sort_by { |m| m["ruby_version"] }.each do |manifest|
@@ -36,6 +36,7 @@ manifests.sort_by { |m| m["ruby_version"] }.each do |manifest|
 
   puts "### Ruby #{series}"
   puts
+  puts "- ベース: `#{manifest["npm_package"]}@#{manifest["npm_version"]}`"
   puts "- サイズ: #{output_bytes} bytes (ベース #{base_bytes} bytes、差分 #{delta >= 0 ? '+' : ''}#{delta} bytes)"
   if gems_added.empty?
     puts "- 追加した gem: なし (上流のベースで足りていました)"

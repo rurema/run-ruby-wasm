@@ -4,6 +4,7 @@
 # t_wada 流 TDD: このテストを先に (Red の状態で) 書き、build.rb 側を
 # 実装して Green にする。`ruby test/test_build.rb` だけでネットワーク無しに
 # 実行できる。
+require "json"
 require "test/unit"
 require_relative "../build"
 
@@ -77,6 +78,25 @@ class TestPartitionGems < Test::Unit::TestCase
   end
 end
 
+class TestRuby41BundledGems < Test::Unit::TestCase
+  # Ruby 4.1 で default gem から bundled gem になったもののうち、
+  # ruby.wasm では動かせないもの。
+  def test_gems_that_cannot_run_on_wasm_are_excluded
+    gems = [["prism", "2.3.0"], ["tsort", "0.2.0"], ["win32-registry", "0.1.2"]]
+    candidates, excluded = RunRubyWasm.partition_gems(gems)
+
+    assert_equal([["tsort", "0.2.0"]], candidates)
+    assert_equal(["prism", "win32-registry"], excluded.keys.sort)
+  end
+
+  def test_excluded_gems_get_a_stub_under_their_require_name
+    %w[prism win32-registry].each do |gem_name|
+      feature = RunRubyWasm::Config.require_name_for(gem_name)
+      assert_include(RunRubyWasm::Config::STUB_FEATURES.keys, feature)
+    end
+  end
+end
+
 class TestRequireNameFor < Test::Unit::TestCase
   data(
     "racc maps to racc/parser" => ["racc", "racc/parser"],
@@ -89,6 +109,52 @@ class TestRequireNameFor < Test::Unit::TestCase
   def test_require_name_for(data)
     gem_name, expected = data
     assert_equal(expected, RunRubyWasm::Config.require_name_for(gem_name))
+  end
+end
+
+class TestBaseNpmVersion < Test::Unit::TestCase
+  def test_defaults_to_the_loader_version
+    assert_equal(RunRubyWasm::Config::NPM_VERSION, RunRubyWasm::Config.base_npm_version("4.1"))
+  end
+
+  def test_series_dropped_upstream_stays_on_its_last_published_version
+    assert_equal("2.10.1", RunRubyWasm::Config.base_npm_version("3.2"))
+  end
+
+  def test_every_override_names_a_supported_series
+    assert_equal([], RunRubyWasm::Config::BASE_NPM_VERSIONS.keys - RunRubyWasm::Config::VERSIONS.keys)
+  end
+end
+
+class TestBaseWasmUrl < Test::Unit::TestCase
+  def test_uses_the_loader_version_by_default
+    assert_equal(
+      "https://cdn.jsdelivr.net/npm/@ruby/4.1-wasm-wasi@2.11.1/dist/ruby+stdlib.wasm",
+      RunRubyWasm::Config.base_wasm_url("4.1")
+    )
+  end
+
+  def test_uses_the_override_for_a_series_dropped_upstream
+    assert_equal(
+      "https://cdn.jsdelivr.net/npm/@ruby/3.2-wasm-wasi@2.10.1/dist/ruby+stdlib.wasm",
+      RunRubyWasm::Config.base_wasm_url("3.2")
+    )
+  end
+end
+
+class TestBundledGemsUrl < Test::Unit::TestCase
+  def test_ruby_4_1_reads_the_ruby_4_1_branch
+    assert_equal(
+      "https://raw.githubusercontent.com/ruby/ruby/ruby_4_1/gems/bundled_gems",
+      RunRubyWasm::Config.bundled_gems_url("4.1")
+    )
+  end
+end
+
+class TestLoaderVersionPins < Test::Unit::TestCase
+  def test_package_json_pins_the_same_loader_as_config
+    package = JSON.parse(File.read(File.expand_path("../package.json", __dir__)))
+    assert_equal(RunRubyWasm::Config::NPM_VERSION, package.dig("dependencies", "@ruby/wasm-wasi"))
   end
 end
 
